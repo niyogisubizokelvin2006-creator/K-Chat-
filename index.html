@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="rw">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>K-Chat</title>
+<style>
+:root{--bg:#0a1a33;--card:#173255;--text:#fff;--soft:#a9c1dd;--cyan:#4fe0ee;--ink:#06182e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif}
+main{max-width:520px;margin:auto;height:100dvh;display:flex;flex-direction:column;padding:16px;gap:10px}
+h1{margin:0;font-size:34px}h1 b{color:var(--cyan)}
+input,button{font:inherit;border:0;border-radius:12px;padding:13px;min-width:0}
+input{background:var(--card);color:var(--text);width:100%}
+input::placeholder{color:var(--soft)}
+button{background:var(--cyan);color:var(--ink);font-weight:700}
+button.plain{background:none;color:var(--cyan)}
+.row{display:flex;gap:8px;align-items:center}
+.row h2{flex:1;margin:0;font-size:20px}
+#list,#msgs{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+.item{background:var(--card);color:var(--text);text-align:left}
+.msg{max-width:80%;padding:10px 14px;border-radius:16px;background:var(--card);align-self:flex-start;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.me{align-self:flex-end;background:var(--cyan);color:var(--ink)}
+.msg small{display:block;opacity:.7;font-size:11px}
+#note{color:var(--soft);min-height:20px;font-size:14px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1><b>K</b>-Chat</h1>
+  <div id="note" role="status"></div>
+
+  <form id="auth" hidden>
+    <p><input id="name" placeholder="Izina (ku mushya gusa)"></p>
+    <p><input id="email" type="email" placeholder="Email" required></p>
+    <p><input id="pass" type="password" placeholder="Password" minlength="6" required></p>
+    <div class="row">
+      <button>Injira</button>
+      <button type="button" class="plain" id="signup">Fungura konti</button>
+    </div>
+  </form>
+
+  <section id="home" hidden style="display:contents">
+    <input id="search" placeholder="Shaka umuntu ukoresheje izina">
+    <div id="list"></div>
+    <button class="plain" id="out">Sohoka</button>
+  </section>
+
+  <section id="chat" hidden style="display:contents">
+    <div class="row"><button class="plain" id="back">Subira</button><h2 id="who"></h2></div>
+    <div id="msgs"></div>
+    <form id="send" class="row">
+      <input id="text" placeholder="Andika ubutumwa" autocomplete="off" maxlength="4000">
+      <button>Ohereza</button>
+    </form>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const db = supabase.createClient(
+  "https://ngnrkgreqjiucijwsote.supabase.co",
+  "sb_publishable_XyLu4grf7lq-8TgGibUKEQ_-z0QIOCC");
+const $ = id => document.getElementById(id);
+let me = null, chat = null, timer = null, seen = "";
+
+const note = t => $("note").textContent = t || "";
+const show = v => ["auth","home","chat"].forEach(id => $(id).hidden = id !== v);
+const fail = r => { if (r.error) note("Ikibazo: " + r.error.message); return !!r.error; };
+
+function item(label, onclick){
+  const b = document.createElement("button");
+  b.className = "item"; b.textContent = label; b.onclick = onclick;
+  $("list").append(b);
+}
+
+async function ensureProfile(){
+  const r = await db.from("profiles").select("id").eq("id", me.id).maybeSingle();
+  if (fail(r) || r.data) return;
+  fail(await db.from("profiles").insert({
+    id: me.id, email: me.email,
+    display_name: me.user_metadata.display_name || "Umukoresha"
+  }));
+}
+
+async function home(){
+  clearInterval(timer); chat = null; show("home"); $("search").value = "";
+  const r = await db.rpc("my_chats");
+  if (fail(r)) return;
+  $("list").textContent = r.data.length ? "" : "Nta biganiro urabona. Shaka umuntu hejuru.";
+  r.data.forEach(c => item(c.name || "Ikiganiro", () => open(c.id, c.name)));
+}
+
+$("search").oninput = async () => {
+  const q = $("search").value.trim();
+  if (q.length < 2) { if (!q) home(); return; }
+  const r = await db.rpc("search_profiles", { q });
+  if (fail(r) || q !== $("search").value.trim()) return;
+  $("list").textContent = r.data.length ? "" : "Nta muntu ubonetse.";
+  r.data.forEach(p => item(p.display_name, async () => {
+    const c = await db.rpc("start_direct_chat", { other_user: p.id });
+    if (!fail(c)) open(c.data, p.display_name);
+  }));
+};
+
+function open(id, name){
+  chat = id; seen = ""; note(); show("chat");
+  $("who").textContent = name || "Ikiganiro"; $("msgs").textContent = "";
+  load(); clearInterval(timer); timer = setInterval(load, 3000);
+}
+
+async function load(){
+  const id = chat;
+  const r = await db.from("messages").select("id,author_id,message_text,created_at")
+    .eq("conversation_id", id).order("created_at", { ascending: false }).limit(100);
+  if (id !== chat || fail(r)) return;
+  const stamp = r.data.map(m => m.id).join();
+  if (stamp === seen) return;
+  seen = stamp; $("msgs").textContent = "";
+  r.data.reverse().forEach(m => {
+    const d = document.createElement("div"), t = document.createElement("small");
+    d.className = "msg" + (m.author_id === me.id ? " me" : "");
+    d.textContent = m.message_text;
+    t.textContent = new Date(m.created_at).toLocaleString([], { dateStyle:"short", timeStyle:"short" });
+    d.append(t); $("msgs").append(d);
+  });
+  $("msgs").scrollTop = $("msgs").scrollHeight;
+}
+
+$("send").onsubmit = async e => {
+  e.preventDefault();
+  const text = $("text").value.trim();
+  if (!text) return;
+  $("text").value = "";
+  const r = await db.from("messages").insert({ conversation_id: chat, author_id: me.id, message_text: text });
+  if (fail(r)) $("text").value = text; else load();
+};
+
+async function enter(user){ me = user; note(); await ensureProfile(); home(); }
+
+$("auth").onsubmit = async e => {
+  e.preventDefault(); note("Tegereza...");
+  const r = await db.auth.signInWithPassword({ email: $("email").value, password: $("pass").value });
+  if (!fail(r)) enter(r.data.user);
+};
+
+$("signup").onclick = async () => {
+  const name = $("name").value.trim();
+  if (!name || !$("auth").reportValidity()) return note("Uzuza izina, email na password.");
+  const r = await db.auth.signUp({ email: $("email").value, password: $("pass").value,
+    options: { data: { display_name: name } } });
+  if (fail(r)) return;
+  if (r.data.session) enter(r.data.user);
+  else note("Reba email wemeze konti, hanyuma ugaruke winjire.");
+};
+
+$("back").onclick = () => { note(); home(); };
+$("out").onclick = async () => { await db.auth.signOut(); me = null; note(); show("auth"); };
+
+db.auth.getSession().then(r => r.data.session ? enter(r.data.session.user) : show("auth"));
+</script>
+</body>
+</html>
