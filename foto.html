@@ -124,7 +124,7 @@ async function load(){
   const stamp = r.data.map(m => m.id).join();
   if (stamp === seen) return;
 
-  const paths = r.data.filter(m => m.media_kind === "image" && m.media_url).map(m => m.media_url);
+  const paths = r.data.filter(m => m.media_kind === "photo" && m.media_url).map(m => m.media_url);
   const links = {};
   if (paths.length) {
     const s = await db.storage.from("chat-media").createSignedUrls(paths, 3600);
@@ -182,7 +182,7 @@ $("file").onchange = async () => {
     const up = await db.storage.from("chat-media").upload(path, blob, { contentType: "image/jpeg" });
     if (fail(up)) return;
     const r = await db.from("messages").insert({ conversation_id: id, author_id: me.id,
-      message_text: "📷 Ifoto", media_url: path, media_kind: "image" });
+      message_text: "📷 Ifoto", media_url: path, media_kind: "photo" });
     if (fail(r)) return;
     note(); load();
   } catch (err) {
