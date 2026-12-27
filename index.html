@@ -107,7 +107,7 @@ $("search").oninput = async () => {
 function open(id, name){
   chat = id; seen = ""; note(); show("chat");
   $("who").textContent = name || "Ikiganiro"; $("msgs").textContent = "";
-  load(); clearInterval(timer); timer = setInterval(load, 3000);
+  load(); clearInterval(timer); timer = setInterval(load, 30000);
 }
 
 async function load(){
@@ -160,5 +160,15 @@ $("out").onclick = async () => { await db.auth.signOut(); me = null; note(); sho
 
 db.auth.getSession().then(r => r.data.session ? enter(r.data.session.user) : show("auth"));
 </script>
+  <script>
+let live = null;
+db.auth.onAuthStateChange((event, session) => setTimeout(() => {
+  if (!session || live) return;
+  db.realtime.setAuth(session.access_token);
+  live = db.channel("messages").on("postgres_changes",
+    { event: "INSERT", schema: "public", table: "messages" },
+    p => { if (p.new.conversation_id === chat) load(); }).subscribe();
+}));
+  </script>
 </body>
 </html>
